@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/plus_jakarta_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains_mono.ttf") format("truetype");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --color-teal-optical: #0D9488;
+  --color-teal-bright: #14B8A6;
+  --color-emerald-grade: #059669;
+  --color-amber-warn: #D97706;
+  --color-rose-error: #E11D48;
+}
+
+:root {
+  --og-canvas: #F8FAFC;
+  --og-surface: #FFFFFF;
+  --og-elevated: #EEF2F6;
+  --og-border: #CBD5E1;
+  --og-border-soft: #E2E8F0;
+  --og-ink: #0F172A;
+  --og-ink-soft: #1E293B;
+  --og-muted: #475569;
+  --og-teal: #0D9488;
+  --og-teal-bright: #14B8A6;
+  --og-teal-container: #CCFBF1;
+  --og-teal-on-container: #134E4A;
+}
+
+.dark {
+  --og-canvas: #0B1120;
+  --og-surface: #131C2E;
+  --og-elevated: #1E293B;
+  --og-border: #334155;
+  --og-border-soft: #263348;
+  --og-ink: #F1F5F9;
+  --og-ink-soft: #CBD5E1;
+  --og-muted: #94A3B8;
+  --og-teal: #14B8A6;
+  --og-teal-bright: #2DD4BF;
+  --og-teal-container: #115E59;
+  --og-teal-on-container: #CCFBF1;
+}
+
+html,
+body {
+  background-color: var(--og-canvas);
+  color: var(--og-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
