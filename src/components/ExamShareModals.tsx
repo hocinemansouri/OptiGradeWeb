@@ -425,7 +425,6 @@ export const ImportExamModal: React.FC<{
         <input
           ref={fileInputRef}
           type="file"
-          accept=".optigrade,.json,application/json"
           className="hidden"
           onChange={async (e) => {
             const f = e.target.files?.[0];

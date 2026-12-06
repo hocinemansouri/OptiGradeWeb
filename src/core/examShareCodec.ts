@@ -2,6 +2,9 @@ import pako from 'pako';
 import QRCode from 'qrcode';
 import {
   CustomQuestionType,
+  ExamLabelId,
+  ExamLabelZone,
+  ExamQuestionContent,
   OmrFieldConfig,
   OmrBoxPlacement,
   QuestionType,
@@ -95,47 +98,233 @@ export const QR_MAX_CHARS = 970;
 
 const SAFE_ID_REGEX = /^[A-Za-z0-9-]{1,64}$/;
 
-export function sanitizeIncomingQuiz(raw: Partial<QuizTemplate>): QuizTemplate | null {
-  const title = (raw.title ?? '').trim().slice(0, 100);
+function parseJsonValue(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+}
+
+function asObjectRecord(raw: unknown): Record<string, unknown> | undefined {
+  const parsed = parseJsonValue(raw);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+function normalizeCustomTypeDefsInput(rawVal: unknown): Record<string, CustomQuestionType> {
+  const parsed = parseJsonValue(rawVal);
+  const out: Record<string, CustomQuestionType> = {};
+  if (!parsed || typeof parsed !== 'object') return out;
+
+  const entries: [string, unknown][] = Array.isArray(parsed)
+    ? parsed.map((item, idx) => {
+        const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        return [String(rec.id ?? `ct_${idx}`), item];
+      })
+    : Object.entries(parsed as Record<string, unknown>);
+
+  for (const [key, val] of entries) {
+    if (!val || typeof val !== 'object') continue;
+    const d = val as Record<string, unknown>;
+    const id = typeof d.id === 'string' && d.id.trim() ? d.id.trim() : key;
+    if (!id) continue;
+    const rawLabels = parseJsonValue(d.optionLabels ?? d.options ?? d.labels ?? d.optionLabelsJson);
+    const optionLabels = Array.isArray(rawLabels)
+      ? rawLabels.map((x) => String(x ?? '').trim()).filter(Boolean)
+      : typeof rawLabels === 'string'
+      ? rawLabels
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : [];
+    out[id] = {
+      id,
+      name: typeof d.name === 'string' && d.name.trim() ? d.name.trim() : 'Custom',
+      optionLabels: sanitizeCustomOptions(optionLabels),
+      allowMultiple: typeof d.allowMultiple === 'boolean' ? d.allowMultiple : true,
+      createdAtMillis: typeof d.createdAtMillis === 'number' ? d.createdAtMillis : Date.now(),
+    };
+  }
+  return out;
+}
+
+function normalizeQuestionTypesInput(rawVal: unknown): Record<string, string> {
+  const parsed = parseJsonValue(rawVal);
+  const out: Record<string, string> = {};
+  if (!parsed || typeof parsed !== 'object') return out;
+  if (Array.isArray(parsed)) {
+    parsed.forEach((v, idx) => {
+      if (typeof v === 'string') out[String(idx + 1)] = v;
+    });
+    return out;
+  }
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v === 'string') out[String(k)] = v;
+  }
+  return out;
+}
+
+function normalizeAnswerKeyInput(rawVal: unknown): Record<string, string[]> {
+  const parsed = parseJsonValue(rawVal);
+  const out: Record<string, string[]> = {};
+  if (!parsed || typeof parsed !== 'object') return out;
+  if (Array.isArray(parsed)) {
+    parsed.forEach((v, idx) => {
+      const arr = Array.isArray(v)
+        ? v.map((x) => String(x ?? '').trim().toUpperCase()).filter(Boolean)
+        : typeof v === 'string'
+        ? v
+            .split(/[,|;\s]+/)
+            .map((x) => x.trim().toUpperCase())
+            .filter(Boolean)
+        : [];
+      out[String(idx + 1)] = arr;
+    });
+    return out;
+  }
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      out[String(k)] = v.map((x) => String(x ?? '').trim().toUpperCase()).filter(Boolean);
+    } else if (typeof v === 'string') {
+      out[String(k)] = v
+        .split(/[,|;\s]+/)
+        .map((x) => x.trim().toUpperCase())
+        .filter(Boolean);
+    }
+  }
+  return out;
+}
+
+function normalizeTextAnswerKeysInput(rawVal: unknown): Record<string, string> {
+  const parsed = parseJsonValue(rawVal);
+  const out: Record<string, string> = {};
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v === 'string') out[String(k)] = v;
+    else if (typeof v === 'number') out[String(k)] = String(v);
+  }
+  return out;
+}
+
+function normalizeQuestionContentsInput(rawVal: unknown): Record<string, ExamQuestionContent> {
+  const parsed = parseJsonValue(rawVal);
+  const out: Record<string, ExamQuestionContent> = {};
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+  const fallbackLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+  for (const [k, rawItem] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+    const item = rawItem as Record<string, unknown>;
+    const promptRaw = item.prompt ?? item.question ?? item.questionText ?? item.text ?? '';
+    const prompt = typeof promptRaw === 'string' ? promptRaw : String(promptRaw ?? '');
+
+    const rawOpts = parseJsonValue(item.optionTexts ?? item.options ?? item.choices);
+    const optionTexts: Record<string, string> = {};
+    if (Array.isArray(rawOpts)) {
+      rawOpts.forEach((v, idx) => {
+        const letter = fallbackLetters[idx];
+        const text = typeof v === 'string' ? v : String(v ?? '');
+        if (letter && text.trim()) optionTexts[letter] = text;
+      });
+    } else if (rawOpts && typeof rawOpts === 'object') {
+      for (const [ok, ov] of Object.entries(rawOpts as Record<string, unknown>)) {
+        const keyTrim = ok.trim();
+        const normKey = /^[a-f]$/i.test(keyTrim) ? keyTrim.toUpperCase() : keyTrim;
+        const text = typeof ov === 'string' ? ov : String(ov ?? '');
+        if (normKey && text.trim()) optionTexts[normKey] = text;
+      }
+    }
+
+    if (prompt.trim() || Object.keys(optionTexts).length > 0) {
+      out[String(k)] = { prompt, optionTexts };
+    }
+  }
+  return out;
+}
+
+export function sanitizeIncomingQuiz(raw: Partial<QuizTemplate> | Record<string, unknown>): QuizTemplate | null {
+  const r = raw as Record<string, unknown>;
+  const title = (typeof r.title === 'string' ? r.title : '').trim().slice(0, 100);
   if (!title) return null;
-  const pts = Number(raw.pointsPerQuestion ?? 1);
-  const omrW = Number(raw.omrWidthCm ?? 8.5);
+  const pts = Number(r.pointsPerQuestion ?? 1);
+  const omrW = Number(r.omrWidthCm ?? 8.5);
   if (!Number.isFinite(pts) || !Number.isFinite(omrW)) return null;
 
-  const qCount = Math.min(60, Math.max(1, Math.round(Number(raw.questionCount ?? 20))));
-  const choices = Math.min(5, Math.max(3, Math.round(Number(raw.choicesPerQuestion ?? 4))));
-  const cols = Math.min(3, Math.max(1, Math.round(Number(raw.columnsCount ?? 2))));
-  const customTypeDefs = raw.customTypeDefs ?? {};
-  const questionTypes = sanitizeQuizQuestionTypes(raw.questionTypes ?? {}, qCount, customTypeDefs);
-  const defs = sanitizeQuizCustomTypeDefs(customTypeDefs, questionTypes);
+  const qCount = Math.min(60, Math.max(1, Math.round(Number(r.questionCount ?? 20))));
+  const choices = Math.min(5, Math.max(3, Math.round(Number(r.choicesPerQuestion ?? 4))));
+  const cols = Math.min(3, Math.max(1, Math.round(Number(r.columnsCount ?? 2))));
+
+  const customTypeDefsRaw = normalizeCustomTypeDefsInput(r.customTypeDefsJson ?? r.customTypeDefs);
+  const questionTypesRaw = normalizeQuestionTypesInput(r.questionTypesJson ?? r.questionTypes);
+  const questionTypes = sanitizeQuizQuestionTypes(questionTypesRaw, qCount, customTypeDefsRaw);
+  const defs = sanitizeQuizCustomTypeDefs(customTypeDefsRaw, questionTypes);
+
+  const answerKeyRaw = normalizeAnswerKeyInput(r.answerKeyJson ?? r.answerKey);
   const answerKey = sanitizeQuizAnswerKey(
-    raw.answerKey ?? {},
+    answerKeyRaw,
     qCount,
     getQuizOptionLetters({ choicesPerQuestion: choices }),
     questionTypes,
     defs
   );
-  const textAnswerKeys = sanitizeQuizTextAnswerKeys(raw.textAnswerKeys ?? {}, qCount, questionTypes);
-  const questionContents = sanitizeQuizQuestionContents(raw.questionContents ?? {}, qCount);
-  const labelPlacements = sanitizeLabelPlacements(raw.labelPlacements ?? defaultExamLabelPlacements(false));
-  const idStr = raw.id && SAFE_ID_REGEX.test(raw.id) ? raw.id : newId();
+
+  const textAnswerKeysRaw = normalizeTextAnswerKeysInput(r.textAnswerKeysJson ?? r.textAnswerKeys);
+  const textAnswerKeys = sanitizeQuizTextAnswerKeys(textAnswerKeysRaw, qCount, questionTypes);
+
+  const questionContentsRaw = normalizeQuestionContentsInput(
+    r.questionContentsJson ?? r.questionContents
+  );
+  const questionContents = sanitizeQuizQuestionContents(questionContentsRaw, qCount);
+
+  const labelPlacementsRaw = asObjectRecord(r.labelPlacementsJson ?? r.labelPlacements) as
+    | Partial<Record<ExamLabelId, ExamLabelZone>>
+    | undefined;
+  const labelPlacements = sanitizeLabelPlacements(labelPlacementsRaw ?? defaultExamLabelPlacements(false));
+
+  const omrFieldCfgRaw = asObjectRecord(r.omrFieldConfig ?? r.omrFieldConfigJson);
+  const omrFieldConfig: OmrFieldConfig = defaultOmrFieldConfig();
+  if (omrFieldCfgRaw) {
+    (Object.keys(omrFieldConfig) as (keyof OmrFieldConfig)[]).forEach((key) => {
+      const val = omrFieldCfgRaw[key];
+      if (typeof omrFieldConfig[key] === 'boolean' && typeof val === 'boolean') {
+        (omrFieldConfig as unknown as Record<string, unknown>)[key] = val;
+      } else if (typeof omrFieldConfig[key] === 'string' && typeof val === 'string') {
+        (omrFieldConfig as unknown as Record<string, unknown>)[key] = val;
+      }
+    });
+  }
+
+  const rawId = typeof r.id === 'string' ? r.id.trim() : '';
+  const idStr = rawId && SAFE_ID_REGEX.test(rawId) ? rawId : newId();
 
   return createBlankQuiz({
-    ...raw,
     id: idStr,
     title,
+    schoolName: typeof r.schoolName === 'string' ? r.schoolName : '',
+    subject: typeof r.subject === 'string' ? r.subject : '',
+    curriculum: typeof r.curriculum === 'string' ? r.curriculum : '',
+    examTime: typeof r.examTime === 'string' && r.examTime.trim() ? r.examTime : '1 hour',
+    templateCode: typeof r.templateCode === 'string' && r.templateCode.trim() ? r.templateCode : undefined,
     questionCount: qCount,
     choicesPerQuestion: choices,
     columnsCount: cols,
-    scoringMode: Object.values(ScoringMode).includes(raw.scoringMode as ScoringMode)
-      ? (raw.scoringMode as ScoringMode)
+    scoringMode: Object.values(ScoringMode).includes(r.scoringMode as ScoringMode)
+      ? (r.scoringMode as ScoringMode)
       : ScoringMode.PARTIAL_CREDIT,
     pointsPerQuestion: Math.min(100, Math.max(0.25, pts)),
+    examPageCount: Math.max(0, Math.round(Number(r.examPageCount ?? 0) || 0)),
+    examColumnCount: Math.min(3, Math.max(1, Math.round(Number(r.examColumnCount ?? 2) || 2))),
     omrWidthCm: Math.min(9.5, Math.max(8.0, omrW)),
-    omrPlacement: Object.values(OmrBoxPlacement).includes(raw.omrPlacement as OmrBoxPlacement)
-      ? (raw.omrPlacement as OmrBoxPlacement)
+    omrPlacement: Object.values(OmrBoxPlacement).includes(r.omrPlacement as OmrBoxPlacement)
+      ? (r.omrPlacement as OmrBoxPlacement)
       : OmrBoxPlacement.TOP_RIGHT,
-    omrFieldConfig: { ...defaultOmrFieldConfig(), ...(raw.omrFieldConfig ?? {}) },
+    omrFieldConfig,
     questionTypes,
     customTypeDefs: defs,
     answerKey,
@@ -147,21 +336,39 @@ export function sanitizeIncomingQuiz(raw: Partial<QuizTemplate>): QuizTemplate |
 }
 
 // ---------------------------------------------------------------------------
-// .optigrade File Codec
+// .optigrade File Codec (100% compatible with Android QuizJsonCodec)
 // ---------------------------------------------------------------------------
 
 export function encodeSharedExamFile(exams: QuizTemplate[]): string {
-  const sanitized = exams.map((q) => {
-    const copy: Partial<QuizTemplate> = { ...q };
-    delete copy.studentCount;
-    delete copy.createdAtMillis;
-    delete copy.updatedAtMillis;
-    return copy;
-  });
+  const serialized = exams.map((q) => ({
+    id: q.id,
+    title: q.title,
+    schoolName: q.schoolName,
+    subject: q.subject,
+    curriculum: q.curriculum,
+    examTime: q.examTime,
+    questionCount: q.questionCount,
+    choicesPerQuestion: q.choicesPerQuestion,
+    columnsCount: q.columnsCount,
+    scoringMode: q.scoringMode,
+    pointsPerQuestion: q.pointsPerQuestion,
+    templateCode: q.templateCode,
+    answerKeyJson: JSON.stringify(q.answerKey),
+    questionTypesJson: JSON.stringify(q.questionTypes),
+    textAnswerKeysJson: JSON.stringify(q.textAnswerKeys),
+    customTypeDefsJson: JSON.stringify(q.customTypeDefs),
+    questionContentsJson: JSON.stringify(q.questionContents),
+    examPageCount: q.examPageCount,
+    examColumnCount: q.examColumnCount,
+    labelPlacementsJson: JSON.stringify(q.labelPlacements),
+    omrWidthCm: q.omrWidthCm,
+    omrPlacement: q.omrPlacement,
+    omrFieldConfig: q.omrFieldConfig,
+  }));
   return JSON.stringify({
     kind: SHARED_EXAM_KIND,
     v: SHARED_EXAM_VERSION,
-    exams: sanitized,
+    exams: serialized,
   });
 }
 
@@ -177,17 +384,18 @@ export function sharedExamFileName(quiz: QuizTemplate): string {
 }
 
 export function decodeSharedExamFile(rawText: string): SharedExamResult {
+  const cleanedText = rawText.replace(/^\uFEFF/, '').trim();
   const encoder = new TextEncoder();
-  if (encoder.encode(rawText).length > SHARED_EXAM_MAX_BYTES) {
+  if (encoder.encode(cleanedText).length > SHARED_EXAM_MAX_BYTES) {
     return { ok: false, error: SharedExamError.TOO_LARGE };
   }
-  const unreadable = rawText.includes(SHARED_EXAM_KIND)
+  const unreadable = cleanedText.includes(SHARED_EXAM_KIND)
     ? SharedExamError.DAMAGED
     : SharedExamError.NOT_AN_EXAM;
 
   let root: Record<string, unknown>;
   try {
-    const parsed = JSON.parse(rawText);
+    const parsed = JSON.parse(cleanedText);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, error: unreadable };
     }
@@ -212,7 +420,7 @@ export function decodeSharedExamFile(rawText: string): SharedExamResult {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return { ok: false, error: SharedExamError.DAMAGED };
     }
-    const clean = sanitizeIncomingQuiz(item as Partial<QuizTemplate>);
+    const clean = sanitizeIncomingQuiz(item as Record<string, unknown>);
     if (!clean) return { ok: false, error: SharedExamError.DAMAGED };
     exams.push(clean);
   }
@@ -322,7 +530,16 @@ export function decodeExamQrPayload(text: string): SharedExamResult {
     for (let i = 0; i < Math.min(o.k.length, qCount); i++) {
       const inner = o.k[i];
       if (Array.isArray(inner)) {
-        answers[String(i + 1)] = inner.slice(0, 8).filter((x): x is string => typeof x === 'string');
+        answers[String(i + 1)] = inner
+          .slice(0, 8)
+          .filter((x): x is string => typeof x === 'string')
+          .map((x) => x.trim().toUpperCase());
+      } else if (typeof inner === 'string') {
+        answers[String(i + 1)] = inner
+          .split('')
+          .map((x) => x.trim().toUpperCase())
+          .filter(Boolean)
+          .slice(0, 8);
       }
     }
   }

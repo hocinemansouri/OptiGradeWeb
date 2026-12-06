@@ -227,12 +227,24 @@ export const QuizEditorScreen: React.FC = () => {
       { value: QuestionType.YES_NO, label: strings.typeYesNo },
       { value: QuestionType.TEXT_ANSWER, label: strings.typeTextAnswer },
     ];
-    const custom = customTypes.map((ct) => ({
+    const seenIds = new Set<string>();
+    const customList: CustomQuestionType[] = [];
+    for (const ct of customTypes) {
+      seenIds.add(ct.id);
+      customList.push(ct);
+    }
+    for (const ct of Object.values(draft.customTypeDefs)) {
+      if (!seenIds.has(ct.id)) {
+        seenIds.add(ct.id);
+        customList.push(ct);
+      }
+    }
+    const custom = customList.map((ct) => ({
       value: `${CUSTOM_QUESTION_TYPE_PREFIX}${ct.id}`,
       label: ct.name,
     }));
     return [...builtIn, ...custom];
-  }, [customTypes, strings]);
+  }, [customTypes, draft.customTypeDefs, strings]);
 
   const activeQ = Math.min(draft.questionCount, Math.max(1, currentQ));
   const activeKey = String(activeQ);

@@ -448,16 +448,22 @@ export function sanitizeCustomOptions(labels: string[]): string[] {
 }
 
 export function questionTypeFromRaw(raw?: string | null): QuestionType {
-  switch (raw?.toUpperCase()) {
+  switch (raw?.trim().toUpperCase()) {
     case QuestionType.SINGLE_CHOICE:
       return QuestionType.SINGLE_CHOICE;
     case QuestionType.MULTI_CHOICE_3:
       return QuestionType.MULTI_CHOICE_3;
     case QuestionType.MULTI_CHOICE:
+    case 'MULTI_CHOICE_4':
       return QuestionType.MULTI_CHOICE;
     case QuestionType.YES_NO:
+    case 'TRUE_FALSE':
+    case 'YES/NO':
+    case 'Y/N':
       return QuestionType.YES_NO;
     case QuestionType.TEXT_ANSWER:
+    case 'TEXT':
+    case 'SHORT_ANSWER':
       return QuestionType.TEXT_ANSWER;
     default:
       return QuestionType.MULTI_CHOICE;
@@ -465,12 +471,14 @@ export function questionTypeFromRaw(raw?: string | null): QuestionType {
 }
 
 export function isCustomTypeRaw(raw?: string | null): boolean {
-  return Boolean(raw && raw.startsWith(CUSTOM_QUESTION_TYPE_PREFIX));
+  return Boolean(raw && raw.trim().toUpperCase().startsWith(CUSTOM_QUESTION_TYPE_PREFIX));
 }
 
 export function customTypeIdFromRaw(raw?: string | null): string | null {
-  if (!raw || !raw.startsWith(CUSTOM_QUESTION_TYPE_PREFIX)) return null;
-  return raw.slice(CUSTOM_QUESTION_TYPE_PREFIX.length);
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.toUpperCase().startsWith(CUSTOM_QUESTION_TYPE_PREFIX)) return null;
+  return trimmed.slice(CUSTOM_QUESTION_TYPE_PREFIX.length);
 }
 
 export function getQuizOptionLetters(quiz: Pick<QuizTemplate, 'choicesPerQuestion'>): string[] {
@@ -540,7 +548,7 @@ export function sanitizeQuizQuestionTypes(
     if (v && isCustomTypeRaw(v)) {
       const cid = customTypeIdFromRaw(v);
       if (cid && customTypeDefs[cid]) {
-        out[k] = v;
+        out[k] = `${CUSTOM_QUESTION_TYPE_PREFIX}${cid}`;
         continue;
       }
     }
@@ -589,7 +597,13 @@ export function sanitizeQuizAnswerKey(
         allowMult = false;
       }
     }
-    const filtered = (raw[k] ?? []).filter((o) => opts.includes(o));
+    const rawEntry: unknown = raw[k];
+    const normalizedArr = Array.isArray(rawEntry)
+      ? rawEntry.map((o) => String(o ?? '').trim().toUpperCase())
+      : typeof rawEntry === 'string'
+      ? rawEntry.split(/[,|;\s]+/).map((o) => o.trim().toUpperCase())
+      : [];
+    const filtered = normalizedArr.filter((o) => opts.includes(o));
     out[k] = allowMult ? Array.from(new Set(filtered)).sort() : filtered.slice(0, 1);
   }
   return out;

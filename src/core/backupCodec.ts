@@ -82,7 +82,30 @@ export function decodeBackupSnapshotJson(rawJson: string): OptiGradeBackupSnapsh
 
   const now = Date.now();
   const customTypes: CustomQuestionType[] = Array.isArray(root.customTypes)
-    ? root.customTypes.filter((x): x is CustomQuestionType => Boolean(x && x.id))
+    ? root.customTypes
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && (x as Record<string, unknown>).id))
+        .map((x) => {
+          let labels: string[] = [];
+          if (Array.isArray(x.optionLabels)) {
+            labels = x.optionLabels.map((l) => String(l ?? '').trim()).filter(Boolean);
+          } else if (typeof x.optionLabelsJson === 'string') {
+            try {
+              const parsed = JSON.parse(x.optionLabelsJson);
+              if (Array.isArray(parsed)) {
+                labels = parsed.map((l) => String(l ?? '').trim()).filter(Boolean);
+              }
+            } catch {
+              labels = [];
+            }
+          }
+          return {
+            id: String(x.id),
+            name: String(x.name ?? 'Custom'),
+            optionLabels: labels.length >= 2 ? labels : ['A', 'B', 'C', 'D'],
+            allowMultiple: typeof x.allowMultiple === 'boolean' ? x.allowMultiple : true,
+            createdAtMillis: Number(x.createdAtMillis ?? now),
+          };
+        })
     : [];
 
   const schoolClasses: SchoolClass[] = Array.isArray(root.schoolClasses)
